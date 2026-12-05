@@ -1,2 +1,145 @@
-# PeanutCatLauncher
-Launcher de juegos para Windows escrito en Rust: une tu biblioteca de Steam y Epic Games con portadas automáticas e interfaz estilo streaming.
+<p align="center">
+  <img src="assets/peanut_cat.png" width="112" alt="Logo de PeanutCatLauncher">
+</p>
+
+<h1 align="center">PeanutCatLauncher</h1>
+
+<p align="center">
+  Tu biblioteca de <b>Steam</b> y <b>Epic Games</b> en un solo lugar, con una interfaz
+  al estilo de las plataformas de streaming. Escrito en Rust.
+</p>
+
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-orange?logo=rust">
+  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows">
+  <img alt="egui" src="https://img.shields.io/badge/UI-egui%200.38-blue">
+</p>
+
+![Vista cine de PeanutCatLauncher](docs/vista-cine.png)
+
+## Qué hace
+
+PeanutCatLauncher detecta los juegos que tienes instalados en Steam y en Epic Games Launcher,
+les busca portadas, banners, logos y descripciones, y te deja abrirlos desde una sola ventana.
+Los juegos se inician a través de su cliente original, así que los logros, el guardado en la nube
+y el overlay siguen funcionando.
+
+## Características
+
+- **Biblioteca unificada**: lee todas tus bibliotecas de Steam (en cualquier disco) y los manifiestos
+  de Epic. Filtra automáticamente DLC, runtimes y redistribuibles.
+- **Vista cine**: banner en carrusel con el juego destacado, logo, desarrollador y descripción;
+  selector *Para ti / Steam / Epic Games*; mosaicos por tienda y categoría; filas horizontales
+  (*Seguir jugando*, *Mi lista*, *Para una partida rápida*, *Los más pesados*…).
+- **Vista cuadrícula** clásica con portadas verticales y panel de detalles.
+- **Arte automático**, sin claves de API:
+  - catálogo local de Epic Games Launcher;
+  - API pública de la tienda de Steam (los juegos de Epic que también están en Steam se emparejan por nombre);
+  - [SteamGridDB](https://www.steamgriddb.com) como respaldo opcional (clave gratuita en *Ajustes*).
+- **Carga rápida**: caché de imágenes en disco, reducción de imágenes enormes y un grupo fijo de hilos.
+- **Mi lista** (favoritos), juegos ocultos, portadas personalizadas, búsqueda y orden por
+  *jugados recientemente*.
+- **Iconos** [Material Symbols](https://fonts.google.com/icons) incrustados: sin emojis y sin depender de internet.
+- Un solo `.exe` portable, sin dependencias aparte de Windows.
+
+<p align="center">
+  <img src="docs/vista-cuadricula.png" width="720" alt="Vista cuadrícula con panel de detalles">
+</p>
+
+## Uso
+
+| Acción | Cómo |
+|---|---|
+| Jugar | Doble clic en una portada, o selecciónala y pulsa **Enter** / **Jugar** |
+| Destacar un juego en el banner | Clic en su portada |
+| Más opciones (favorito, carpeta, portada, ocultar) | Clic derecho en una portada |
+| Desplazar una fila | Flechas laterales (aparecen al pasar el ratón), arrastrar, o **Mayús + rueda** |
+| Buscar | Campo *Buscar* (o **Ctrl+F** en la vista cuadrícula) |
+| Quitar la selección | **Esc** |
+| Cambiar de vista | Botones *Cuadrícula* / *Vista cine* |
+
+## Instalación
+
+### Descargar
+
+Descarga `PeanutCatLauncher.exe` desde la sección [**Releases**](https://github.com/ArielEspinoza-aiengineer/PeanutCatLauncher/releases) y ejecútalo. No necesita instalación.
+
+### Compilar desde el código
+
+Requisitos:
+
+- Windows 10 u 11.
+- [Rust](https://rustup.rs) estable (edición 2024).
+- Si usas el toolchain **GNU** (`x86_64-pc-windows-gnu`) necesitas MinGW-w64, por ejemplo:
+
+  ```powershell
+  winget install BrechtSanders.WinLibs.POSIX.UCRT
+  ```
+
+  Con el toolchain **MSVC** basta con tener instaladas las Visual Studio Build Tools.
+
+```powershell
+git clone https://github.com/ArielEspinoza-aiengineer/PeanutCatLauncher.git
+cd PeanutCatLauncher
+cargo build --release
+```
+
+El ejecutable queda en `target\release\PeanutCatLauncher.exe`.
+En compilaciones de depuración, `PeanutCatLauncher --list` imprime en consola los juegos detectados.
+
+## Cómo funciona
+
+| | Dónde lee la biblioteca | Cómo lanza el juego |
+|---|---|---|
+| **Steam** | Registro de Windows → `steamapps/libraryfolders.vdf` → `appmanifest_*.acf` | `steam://rungameid/<appid>` |
+| **Epic Games** | `C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item` | `com.epicgames.launcher://apps/<namespace>:<id>:<app>?action=launch` |
+
+Orden de búsqueda de imágenes para cada juego:
+
+1. Arte que Steam ya tiene descargado en `appcache/librarycache`.
+2. Catálogo local de Epic (`Data\Catalog\catcache.bin`).
+3. API pública de la tienda de Steam (`IStoreBrowseService/GetItems`).
+4. SteamGridDB, si configuraste una clave.
+5. Si no hay nada: un fondo de color generado con el nombre del juego.
+
+## Datos que guarda
+
+| Archivo | Contenido |
+|---|---|
+| `%APPDATA%\PeanutCatLauncher\config.json` | Favoritos, ocultos, portadas personalizadas, vista elegida y clave de SteamGridDB |
+| `%APPDATA%\PeanutCatLauncher\art_cache_v2.json` | URLs de arte y descripciones encontradas |
+| `%LOCALAPPDATA%\PeanutCatLauncher\cache\images\` | Imágenes descargadas o reducidas (se puede borrar; se vuelve a llenar sola) |
+
+El launcher no envía datos de tu biblioteca a ningún sitio: solo consulta las APIs públicas de
+Steam (y SteamGridDB si lo activas) para pedir imágenes por appid o nombre de juego.
+
+## Estructura del proyecto
+
+```
+src/
+├── main.rs           Arranque de la ventana e icono
+├── app.rs            Estado de la app, vista cuadrícula, ajustes, cargado de arte
+├── app/cinema.rs     Vista cine: navegación, banner, mosaicos y filas
+├── library/
+│   ├── steam.rs      Lectura de bibliotecas y arte local de Steam
+│   ├── epic.rs       Lectura de manifiestos de Epic
+│   └── vdf.rs        Parser del formato KeyValues (VDF/ACF) de Valve
+├── art.rs            Búsqueda de arte: catálogo de Epic, API de Steam, SteamGridDB
+├── imgcache.rs       Cargador de imágenes con caché en disco
+├── icons.rs          Iconos Material Symbols
+└── config.rs         Preferencias del usuario
+assets/               Icono de la app y fuentes de iconos
+build.rs              Incrusta el icono y los metadatos en el .exe
+```
+
+## Créditos
+
+- Interfaz con [egui / eframe](https://github.com/emilk/egui).
+- Iconos: [Material Symbols Rounded](https://fonts.google.com/icons) de Google, licencia Apache 2.0
+  (ver [`assets/fonts/LICENSE-MaterialSymbols.txt`](assets/fonts/LICENSE-MaterialSymbols.txt)).
+- Arte de los juegos: Steam, Epic Games y la comunidad de [SteamGridDB](https://www.steamgriddb.com).
+
+## Aviso
+
+Proyecto personal sin relación con Valve, Epic Games ni Google. Steam y Epic Games son marcas de sus
+respectivos dueños; las portadas y logos de los juegos pertenecen a sus editores.

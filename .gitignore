@@ -1,0 +1,7 @@
+# Compilación de Rust
+/target
+
+# Ejecutables generados (súbelos como Release, no al repositorio)
+/dist
+*.exe
+*.pdb
