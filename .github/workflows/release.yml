@@ -1,0 +1,35 @@
+# Compila los ejecutables en GitHub y publica un Release al subir una etiqueta v*.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar y probar
+        env:
+          # Enlaza el runtime de C dentro del .exe: no requiere instalar nada.
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          rustc --version
+          cargo test --release --locked
+          cargo build --release --locked
+
+      - name: Publicar Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ github.ref_name }}"
+          target/release/PeanutCatLauncher.exe
+          target/release/PeanutCatLauncher-Accesible.exe
+          --title "PeanutCatLauncher ${{ github.ref_name }}"
+          --notes-file .github/release-notes.md
+          --verify-tag
