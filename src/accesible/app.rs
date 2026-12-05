@@ -1,5 +1,6 @@
 use std::sync::mpsc::Receiver;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
     self, Align, Color32, CornerRadius, Event, FontFamily, FontId, Id, Key, Margin, Modifiers, Response,
@@ -8,7 +9,7 @@ use eframe::egui::{
 
 use crate::art::{self, ArtCache, ArtMsg};
 use crate::config::Config;
-use crate::library::{self, Game, Source};
+use crate::library::{self, Game, Source, UpdateState};
 
 // Alto contraste
 const BG: Color32 = Color32::from_rgb(8, 8, 10);
@@ -90,6 +91,8 @@ pub struct AccessibleApp {
     focus_request: Option<FocusTarget>,
     show_help: bool,
     started: bool,
+    was_focused: bool,
+    last_refresh: Instant,
 }
 
 impl AccessibleApp {
@@ -112,6 +115,8 @@ impl AccessibleApp {
             focus_request: Some(FocusTarget::Search),
             show_help: false,
             started: false,
+            was_focused: true,
+            last_refresh: Instant::now(),
         };
         app.rescan();
         app.start_description_search(&cc.egui_ctx);
@@ -129,6 +134,31 @@ impl AccessibleApp {
                 game.description = a.description.clone();
                 game.developer = a.developer.clone();
             }
+        }
+    }
+
+    /// Al volver a la ventana (p. ej. tras actualizar en Steam) se releen los estados
+    /// y se anuncia lo que haya cambiado. No toca la lista ni el foco del teclado.
+    fn refresh_on_focus(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.focused);
+        let regained = focused && !self.was_focused;
+        self.was_focused = focused;
+        if !regained || self.last_refresh.elapsed() < Duration::from_secs(10) {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        let fresh: HashMap<String, Game> = library::scan_all().games.into_iter().map(|g| (g.id.clone(), g)).collect();
+        let mut news = Vec::new();
+        for game in &mut self.games {
+            if let Some(new) = fresh.get(&game.id) {
+                news.extend(update_news(&game.name, game.update, new.update));
+                game.update = new.update;
+                game.achievements = new.achievements.clone();
+                game.last_played = new.last_played;
+            }
+        }
+        if !news.is_empty() {
+            self.announce(news.join(" "), false);
         }
     }
 
@@ -633,6 +663,7 @@ impl AccessibleApp {
 impl eframe::App for AccessibleApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_art();
+        self.refresh_on_focus(ui.ctx());
         self.handle_keys(ui.ctx());
 
         if !self.started {
@@ -774,6 +805,15 @@ fn relative_time(t: u64) -> String {
     }
 }
 
+/// Frase que se anuncia cuando cambia el estado de actualización de un juego.
+fn update_news(name: &str, before: Option<UpdateState>, after: Option<UpdateState>) -> Option<String> {
+    match (before, after) {
+        (a, b) if a == b => None,
+        (_, None) => Some(format!("{name} ya está actualizado.")),
+        (_, Some(state)) => Some(format!("{name}: {}.", state.description())),
+    }
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
@@ -784,5 +824,18 @@ fn format_size(bytes: u64) -> String {
         format!("{:.1} gigabytes", gb).replace('.', ",")
     } else {
         format!("{:.0} megabytes", bytes as f64 / 1_048_576.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn announces_update_changes() {
+        let pending = Some(UpdateState::Pending);
+        assert_eq!(update_news("Terraria", pending, pending), None);
+        assert_eq!(update_news("Terraria", pending, None).unwrap(), "Terraria ya está actualizado.");
+        assert_eq!(update_news("Terraria", None, pending).unwrap(), "Terraria: actualización pendiente.");
     }
 }

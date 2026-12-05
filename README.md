@@ -46,7 +46,7 @@ y el overlay siguen funcionando.
 - **Actualizaciones**: si Steam o Epic marcan un juego como pendiente, el botón *Jugar* pasa a ser
   *Actualizar* (o *Reanudar* / *Actualizando*) y la portada lleva una etiqueta. En Steam abre la
   página de descargas. En Epic el estado se lee del registro de su launcher, así que es tan
-  reciente como la última vez que estuvo abierto.
+  reciente como la última vez que estuvo abierto. El estado se revisa al volver a la ventana.
 - **Mi lista** (favoritos), juegos ocultos, portadas personalizadas, búsqueda y orden por
   *jugados recientemente*.
 - **Iconos** [Material Symbols](https://fonts.google.com/icons) incrustados: sin emojis y sin depender de internet.
