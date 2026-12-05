@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{achievements, vdf};
+use super::{achievements, updates, vdf};
 use super::{Game, Source};
 
 /// Apps que no son juegos (runtimes, redistribuibles, Proton…).
@@ -191,6 +191,12 @@ pub fn scan() -> Result<Vec<Game>, String> {
                 heroes,
                 logos,
                 launch_uri: format!("steam://rungameid/{app_id}"),
+                update: app
+                    .get_str("StateFlags")
+                    .and_then(|f| f.parse().ok())
+                    .and_then(updates::from_steam_flags),
+                // Steam no ofrece una URI para actualizar un solo juego: se abren las descargas.
+                update_uri: "steam://nav/downloads".to_string(),
                 store_id: app_id.to_string(),
                 description: None,
                 developer: None,

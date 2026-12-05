@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use super::{Game, Source};
+use super::{Game, Source, updates};
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -27,6 +27,8 @@ struct Manifest {
     launch_executable: String,
     #[serde(rename = "InstallSize")]
     install_size: u64,
+    #[serde(rename = "AppVersionString")]
+    version: String,
     #[serde(rename = "bIsIncompleteInstall")]
     incomplete: bool,
     #[serde(rename = "AppCategories")]
@@ -48,6 +50,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
 
     let mut seen = HashSet::new();
     let mut games = Vec::new();
+    let statuses = updates::epic_statuses();
 
     for entry in entries.flatten() {
         let path = entry.path();
@@ -62,7 +65,12 @@ pub fn scan() -> Result<Vec<Game>, String> {
         // Descartamos DLC/contenido adicional e instalaciones a medias.
         let is_addon = (!m.main_game_app_name.is_empty() && m.main_game_app_name != m.app_name)
             || m.categories.iter().any(|c| c.eq_ignore_ascii_case("addons"));
-        if m.incomplete || is_addon || m.launch_executable.is_empty() || m.app_name.is_empty() {
+        // Un registro anterior a la versión instalada ya no sirve.
+        let update = statuses
+            .get(&m.app_name)
+            .filter(|s| s.installed && (s.installed_version.is_empty() || s.installed_version == m.version))
+            .and_then(|s| s.update);
+        if (m.incomplete && update.is_none()) || is_addon || m.launch_executable.is_empty() || m.app_name.is_empty() {
             continue;
         }
         if !seen.insert(m.app_name.clone()) {
@@ -83,6 +91,9 @@ pub fn scan() -> Result<Vec<Game>, String> {
             landscapes: Vec::new(),
             heroes: Vec::new(),
             logos: Vec::new(),
+            // Sin `silent`, para que se vea el cliente actualizando.
+            update_uri: launch_uri.replace("&silent=true", ""),
+            update,
             launch_uri,
             store_id: m.catalog_item_id.clone(),
             description: None,

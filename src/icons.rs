@@ -31,6 +31,9 @@ pub const VISIBILITY_OFF: char = '\u{e8f5}';
 pub const WARNING: char = '\u{f083}';
 pub const TROPHY: char = '\u{ea23}';
 pub const LOCK: char = '\u{e899}';
+pub const DOWNLOAD: char = '\u{f090}';
+pub const PAUSE: char = '\u{e034}';
+pub const SYNC: char = '\u{e627}';
 pub const CHEVRON_LEFT: char = '\u{e5cb}';
 pub const CHEVRON_RIGHT: char = '\u{e5cc}';
 

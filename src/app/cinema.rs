@@ -275,12 +275,15 @@ impl LauncherApp {
             );
             {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                let play = egui::Button::new(RichText::new("      JUGAR").size(15.0).strong().color(Color32::BLACK))
-                    .fill(Color32::WHITE)
+                let label = game.update.map_or("JUGAR".to_string(), |u| u.action().to_uppercase());
+                let (fill, ink) = if game.update.is_some() { (UPDATE_COLOR, Color32::WHITE) } else { (Color32::WHITE, Color32::BLACK) };
+                let play = egui::Button::new(RichText::new(format!("        {label}  ")).size(15.0).strong().color(ink))
+                    .fill(fill)
                     .corner_radius(24)
                     .min_size(Vec2::new(132.0, 44.0));
                 let resp = ui.add(play).on_hover_cursor(egui::CursorIcon::PointingHand);
-                play_icon(ui.painter(), resp.rect.left_center() + Vec2::new(30.0, 0.0), 14.0, Color32::BLACK);
+                let icon_x = if game.update.is_some() { 23.0 } else { 30.0 };
+                main_icon(ui.painter(), game.update, resp.rect.left_center() + Vec2::new(icon_x, 0.0), 14.0, ink);
                 if resp.clicked() {
                     actions.push(Action::Launch(game.id.clone()));
                 }
@@ -786,7 +789,8 @@ fn card_interaction(resp: &egui::Response, game: &Game, config: &Config, actions
     let is_hidden = config.hidden.contains(&id);
     let has_custom = config.custom_covers.contains_key(&id);
     let has_ach = game.achievements.is_some();
-    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, actions));
+    let update = game.update;
+    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, actions));
 }
 
 /// Tarjeta apaisada. `t` (0..1) es la animación de hover.
@@ -835,6 +839,12 @@ fn landscape_card(
         draw_icon(painter, Icon::StarFill, Rect::from_center_size(c, Vec2::splat(13.0)), FAV_COLOR);
     }
 
+    if let Some(state) = game.update {
+        if t < 0.5 {
+            update_badge(painter, state, rect.left_bottom() + Vec2::new(8.0, -8.0));
+        }
+    }
+
     // Información al pasar el ratón
     if t > 0.0 {
         let a = t.clamp(0.0, 1.0);
@@ -859,8 +869,9 @@ fn landscape_card(
         );
 
         let c = Pos2::new(rect.max.x - 30.0, rect.max.y - 30.0);
-        painter.circle_filled(c, 18.0, Color32::WHITE.gamma_multiply(a));
-        play_icon(painter, c, 13.0, Color32::BLACK.gamma_multiply(a));
+        let (fill, ink) = if game.update.is_some() { (UPDATE_COLOR, Color32::WHITE) } else { (Color32::WHITE, Color32::BLACK) };
+        painter.circle_filled(c, 18.0, fill.gamma_multiply(a));
+        main_icon(painter, game.update, c, 13.0, ink.gamma_multiply(a));
         painter.rect_stroke(rect, radius, Stroke::new(3.0, Color32::WHITE.gamma_multiply(a)), StrokeKind::Outside);
     }
 }

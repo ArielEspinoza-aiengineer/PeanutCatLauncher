@@ -212,6 +212,9 @@ impl AccessibleApp {
             Some(t) => parts.push(format!("jugado {}", relative_time(t))),
             None => parts.push("sin jugar".into()),
         }
+        if let Some(u) = g.update {
+            parts.push(u.description().into());
+        }
         if self.config.favorites.contains(&g.id) {
             parts.push("en Mi lista".into());
         }
@@ -230,6 +233,13 @@ impl AccessibleApp {
 
     fn launch(&mut self, id: &str) {
         let Some(g) = self.games.iter().find(|g| g.id == id).cloned() else { return };
+        if g.update.is_some() {
+            match open::that(&g.update_uri) {
+                Ok(()) => self.announce(format!("Abriendo {} para actualizar {}.", client_name(g.source), g.name), true),
+                Err(e) => self.announce(format!("No se pudo abrir {}: {e}", client_name(g.source)), true),
+            }
+            return;
+        }
         match open::that(&g.launch_uri) {
             Ok(()) => {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -486,7 +496,8 @@ impl AccessibleApp {
         ui.label(RichText::new(self.summary(&g)).color(SOFT));
         ui.add_space(12.0);
 
-        let play = big_button(ui, &format!("Jugar {}", g.name));
+        let verb = g.update.map_or("Jugar", |u| u.action());
+        let play = big_button(ui, &format!("{verb} {}", g.name));
         if self.focus_request == Some(FocusTarget::Play) {
             play.request_focus();
             self.focus_request = None;

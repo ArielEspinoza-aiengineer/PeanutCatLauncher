@@ -12,7 +12,7 @@ use eframe::egui::{
 use crate::art::{self, Art, ArtCache, ArtMsg};
 use crate::config::Config;
 use crate::icons;
-use crate::library::{self, Game, Source};
+use crate::library::{self, Game, Source, UpdateState};
 
 mod cinema;
 mod logros;
@@ -27,6 +27,7 @@ const MUTED: Color32 = Color32::from_rgb(140, 146, 165);
 const STEAM_COLOR: Color32 = Color32::from_rgb(27, 120, 200);
 const EPIC_COLOR: Color32 = Color32::from_rgb(60, 60, 66);
 const FAV_COLOR: Color32 = Color32::from_rgb(255, 196, 61);
+const UPDATE_COLOR: Color32 = Color32::from_rgb(26, 117, 214);
 
 const CARD_W: f32 = 160.0;
 const CARD_H: f32 = 240.0;
@@ -84,6 +85,8 @@ pub struct LauncherApp {
     /// Juego cuya ventana de logros está abierta.
     achievements_for: Option<String>,
     ach_filter: logros::AchFilter,
+    was_focused: bool,
+    last_refresh: Instant,
     griddb_input: String,
     /// Carrusel del banner: posición y momento del último cambio.
     hero_idx: usize,
@@ -110,6 +113,8 @@ impl LauncherApp {
             settings_open: false,
             achievements_for: None,
             ach_filter: Default::default(),
+            was_focused: true,
+            last_refresh: Instant::now(),
             griddb_input: String::new(),
             hero_idx: 0,
             hero_since: 0.0,
@@ -224,6 +229,25 @@ impl LauncherApp {
         }
     }
 
+    /// Al volver a la ventana (p. ej. tras actualizar en Steam) se releen los estados.
+    fn refresh_on_focus(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|i| i.focused);
+        let regained = focused && !self.was_focused;
+        self.was_focused = focused;
+        if !regained || self.last_refresh.elapsed() < Duration::from_secs(10) {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        let fresh: HashMap<String, Game> = library::scan_all().games.into_iter().map(|g| (g.id.clone(), g)).collect();
+        for game in &mut self.games {
+            if let Some(new) = fresh.get(&game.id) {
+                game.update = new.update;
+                game.achievements = new.achievements.clone();
+                game.last_played = new.last_played;
+            }
+        }
+    }
+
     fn set_cinema(&mut self, on: bool) {
         self.cinema = on;
         self.config.grid_view = !on;
@@ -278,6 +302,14 @@ impl LauncherApp {
 
     fn launch(&mut self, id: &str) {
         let Some(game) = self.game(id).cloned() else { return };
+        // Con actualización pendiente, "jugar" abre el cliente para actualizar.
+        if game.update.is_some() {
+            match open::that(&game.update_uri) {
+                Ok(()) => self.set_status(format!("Abriendo {} para actualizar {}…", client_name(game.source), game.name)),
+                Err(e) => self.set_status(format!("No se pudo abrir {}: {e}", client_name(game.source))),
+            }
+            return;
+        }
         match open::that(&game.launch_uri) {
             Ok(()) => {
                 self.config.last_launched.insert(game.id.clone(), now_secs());
@@ -490,8 +522,9 @@ impl LauncherApp {
                         let is_hidden = self.config.hidden.contains(&id);
                         let has_custom = self.config.custom_covers.contains_key(&id);
                         let has_ach = game.achievements.is_some();
+                        let update = game.update;
                         resp.context_menu(|ui| {
-                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, actions);
+                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, actions);
                         });
                     }
                 });
@@ -537,12 +570,14 @@ impl LauncherApp {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let play = egui::Button::new(RichText::new("      JUGAR").size(17.0).strong().color(Color32::WHITE))
-                        .fill(ACCENT)
+                    let label = game.update.map_or("JUGAR".to_string(), |u| u.action().to_uppercase());
+                    let play = egui::Button::new(RichText::new(format!("        {label}")).size(17.0).strong().color(Color32::WHITE))
+                        .fill(if game.update.is_some() { UPDATE_COLOR } else { ACCENT })
                         .corner_radius(6)
                         .min_size(Vec2::new(140.0, 36.0));
                     let resp = ui.add(play);
-                    play_icon(ui.painter(), resp.rect.left_center() + Vec2::new(28.0, 0.0), 14.0, Color32::WHITE);
+                    let icon_x = if game.update.is_some() { 22.0 } else { 28.0 };
+                    main_icon(ui.painter(), game.update, resp.rect.left_center() + Vec2::new(icon_x, 0.0), 14.0, Color32::WHITE);
                     if resp.on_hover_text("También: doble clic o Enter").clicked() {
                         actions.push(Action::Launch(game.id.clone()));
                     }
@@ -578,6 +613,7 @@ impl eframe::App for LauncherApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let mut actions = Vec::new();
         self.poll_art();
+        self.refresh_on_focus(ui.ctx());
         self.settings_window(ui.ctx());
         // Con la ventana de logros abierta, Enter y Escape no deben afectar a la vista de detrás.
         let modal_open = self.achievements_for.is_some();
@@ -721,10 +757,12 @@ fn context_menu(
     is_hidden: bool,
     has_custom: bool,
     has_achievements: bool,
+    update: Option<UpdateState>,
     actions: &mut Vec<Action>,
 ) {
     let id = id.to_string();
-    if ui.button(icons::label(icons::PLAY, "Jugar")).clicked() {
+    let main = update.map_or_else(|| icons::label(icons::PLAY, "Jugar"), |u| icons::label(update_glyph(u), u.action()));
+    if ui.button(main).clicked() {
         actions.push(Action::Launch(id.clone()));
     }
     if ui.button(icons::label(icons::STAR, if is_fav { "Quitar de favoritos" } else { "Añadir a favoritos" })).clicked() {
@@ -752,6 +790,36 @@ fn context_menu(
 /// Icono de "reproducir" (Material Symbols, relleno).
 fn play_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     icons::paint(painter, icons::PLAY, center, size * 1.7, color, true);
+}
+
+fn update_glyph(state: UpdateState) -> char {
+    match state {
+        UpdateState::Pending => icons::DOWNLOAD,
+        UpdateState::Paused => icons::PAUSE,
+        UpdateState::Running => icons::SYNC,
+    }
+}
+
+/// Icono del botón principal: reproducir, o el estado de la actualización.
+fn main_icon(painter: &egui::Painter, update: Option<UpdateState>, center: Pos2, size: f32, color: Color32) {
+    match update {
+        None => play_icon(painter, center, size, color),
+        Some(state) => icons::paint(painter, update_glyph(state), center, size * 1.6, color, true),
+    }
+}
+
+/// Etiqueta azul sobre una portada; `left_bottom` es su esquina inferior izquierda.
+fn update_badge(painter: &egui::Painter, state: UpdateState, left_bottom: Pos2) {
+    let text = format!("{}  {}", update_glyph(state), match state {
+        UpdateState::Pending => "Actualización",
+        UpdateState::Paused => "En pausa",
+        UpdateState::Running => "Actualizando",
+    });
+    let galley = painter.layout_no_wrap(text, FontId::proportional(11.5), Color32::WHITE);
+    let size = galley.size() + Vec2::new(14.0, 7.0);
+    let rect = Rect::from_min_size(left_bottom - Vec2::new(0.0, size.y), size);
+    painter.rect_filled(rect, CornerRadius::same(4), UPDATE_COLOR);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, Color32::WHITE);
 }
 
 enum Img {
@@ -868,7 +936,12 @@ fn draw_cover(
     if hovered {
         painter.rect_filled(rect, radius, Color32::from_black_alpha(90));
         painter.circle_filled(rect.center(), 26.0, ACCENT);
-        play_icon(&painter, rect.center(), 22.0, Color32::WHITE);
+        main_icon(&painter, game.update, rect.center(), 22.0, Color32::WHITE);
+    }
+    if let Some(state) = game.update {
+        if rect.width() > 100.0 && !hovered {
+            update_badge(&painter, state, rect.left_bottom() + Vec2::new(8.0, -8.0));
+        }
     }
     if selected || hovered {
         let stroke = Stroke::new(if selected { 3.0 } else { 2.0 }, ACCENT);

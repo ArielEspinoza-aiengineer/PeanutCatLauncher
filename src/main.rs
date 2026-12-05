@@ -14,7 +14,8 @@ fn main() -> eframe::Result {
         let result = library::scan_all();
         for g in &result.games {
             let logros = g.achievements.as_ref().map_or("sin logros".into(), |a| format!("logros {}/{}", a.unlocked, a.total()));
-            println!("[{}] {} -> {} ({} portadas, {logros})", g.source.label(), g.name, g.launch_uri, g.covers.len());
+            let estado = g.update.map_or("al día", |u| u.description());
+            println!("[{}] {} -> {} ({} portadas, {logros}, {estado})", g.source.label(), g.name, g.launch_uri, g.covers.len());
         }
         for w in &result.warnings {
             eprintln!("Aviso: {w}");

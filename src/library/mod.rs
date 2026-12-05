@@ -1,6 +1,7 @@
 pub mod achievements;
 pub mod epic;
 pub mod steam;
+pub mod updates;
 pub mod vdf;
 
 use std::path::PathBuf;
@@ -8,6 +9,7 @@ use std::sync::Arc;
 
 #[allow(unused_imports)] // `Achievement` no lo usan todos los binarios
 pub use achievements::{Achievement, Achievements};
+pub use updates::UpdateState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -47,6 +49,10 @@ pub struct Game {
     pub developer: Option<String>,
     /// Logros (solo Steam); compartidos para que clonar un juego sea barato.
     pub achievements: Option<Arc<Achievements>>,
+    /// Actualización pendiente, si el cliente la ha marcado.
+    pub update: Option<UpdateState>,
+    /// URI que abre el cliente para actualizar.
+    pub update_uri: String,
     /// Última vez jugado según el cliente (segundos Unix).
     pub last_played: Option<u64>,
     pub size_bytes: Option<u64>,
