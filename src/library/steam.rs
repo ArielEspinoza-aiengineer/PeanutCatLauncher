@@ -3,8 +3,9 @@
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use super::vdf;
+use super::{achievements, vdf};
 use super::{Game, Source};
 
 /// Apps que no son juegos (runtimes, redistribuibles, Proton…).
@@ -132,6 +133,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
     let root = steam_root().ok_or("no se encontró la instalación de Steam")?;
     let mut seen = HashSet::new();
     let mut games = Vec::new();
+    let stats_files = achievements::user_files(&root);
 
     for lib in library_folders(&root) {
         let steamapps = lib.join("steamapps");
@@ -192,6 +194,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
                 store_id: app_id.to_string(),
                 description: None,
                 developer: None,
+                achievements: achievements::load(&root, app_id, stats_files.get(app_id)).map(Arc::new),
                 last_played,
                 size_bytes,
             });

@@ -87,6 +87,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
             store_id: m.catalog_item_id.clone(),
             description: None,
             developer: None,
+            achievements: None,
             last_played: None,
             size_bytes: (m.install_size > 0).then_some(m.install_size),
         });

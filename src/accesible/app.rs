@@ -58,12 +58,14 @@ enum Sort {
 enum Screen {
     List,
     Details(String),
+    Achievements(String),
 }
 
 #[derive(Clone, PartialEq)]
 enum FocusTarget {
     Search,
     FirstGame,
+    FirstAchievement,
     Game(String),
     Play,
 }
@@ -267,6 +269,10 @@ impl AccessibleApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             match self.screen.clone() {
+                Screen::Achievements(id) => {
+                    self.screen = Screen::Details(id);
+                    self.focus_request = Some(FocusTarget::Play);
+                }
                 Screen::Details(id) => {
                     self.screen = Screen::List;
                     self.focus_request = Some(FocusTarget::Game(id));
@@ -502,6 +508,10 @@ impl AccessibleApp {
         if let Some(size) = g.size_bytes {
             info.push(format!("Tamaño: {}.", format_size(size)));
         }
+        info.push(match &g.achievements {
+            Some(a) => format!("Logros: {} de {} desbloqueados.", a.unlocked, a.total()),
+            None => "Logros: no disponibles para este juego.".into(),
+        });
         if let Some(desc) = &g.description {
             info.push(format!("Descripción: {desc}"));
         }
@@ -521,6 +531,10 @@ impl AccessibleApp {
         ui.add_space(10.0);
 
         ui.horizontal_wrapped(|ui| {
+            if g.achievements.is_some() && big_button(ui, "Ver logros").clicked() {
+                self.screen = Screen::Achievements(g.id.clone());
+                self.focus_request = Some(FocusTarget::FirstAchievement);
+            }
             let fav_text = if is_fav { "Quitar de Mi lista" } else { "Añadir a Mi lista" };
             if big_button(ui, fav_text).clicked() {
                 self.toggle_favorite(&g.id);
@@ -547,6 +561,48 @@ impl AccessibleApp {
             if big_button(ui, "Volver a la lista (Escape)").clicked() {
                 self.screen = Screen::List;
                 self.focus_request = Some(FocusTarget::Game(g.id.clone()));
+            }
+        });
+    }
+
+    fn achievements_screen(&mut self, ui: &mut egui::Ui, id: &str) {
+        let found = self.games.iter().find(|g| g.id == id).and_then(|g| Some((g.name.clone(), g.achievements.clone()?)));
+        let Some((name, data)) = found else {
+            self.screen = Screen::Details(id.to_string());
+            return;
+        };
+        ui.label(RichText::new(format!("Logros de {name}")).size(26.0).strong());
+        ui.label(format!("{} de {} desbloqueados.", data.unlocked, data.total()));
+        if big_button(ui, "Volver a los detalles (Escape)").clicked() {
+            self.screen = Screen::Details(id.to_string());
+            self.focus_request = Some(FocusTarget::Play);
+        }
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt("logros").auto_shrink([false, true]).show(ui, |ui| {
+            let total = data.total();
+            for (n, a) in data.list.iter().enumerate() {
+                let state = match (a.unlocked, a.unlocked_at) {
+                    (true, Some(t)) => format!("desbloqueado {}", relative_time(t)),
+                    (true, None) => "desbloqueado".into(),
+                    (false, _) => "pendiente".into(),
+                };
+                let text = format!("{}, {state}. {}  {} de {total}", a.title(), a.detail(), n + 1);
+                let resp = stable(ui, ("logro", n), |ui| {
+                    ui.add(
+                        egui::Button::new(RichText::new(text).size(18.0))
+                            .wrap()
+                            .min_size(Vec2::new(ui.available_width(), 46.0))
+                            .fill(BUTTON),
+                    )
+                });
+                focus_ring(ui, &resp);
+                if n == 0 && self.focus_request == Some(FocusTarget::FirstAchievement) {
+                    resp.request_focus();
+                    self.focus_request = None;
+                }
+                if resp.gained_focus() {
+                    resp.scroll_to_me(Some(Align::Center));
+                }
             }
         });
     }
@@ -622,6 +678,7 @@ impl eframe::App for AccessibleApp {
                 match self.screen.clone() {
                     Screen::List => self.list_screen(ui),
                     Screen::Details(id) => self.details_screen(ui, &id),
+                    Screen::Achievements(id) => self.achievements_screen(ui, &id),
                 }
             });
     }

@@ -15,6 +15,7 @@ use crate::icons;
 use crate::library::{self, Game, Source};
 
 mod cinema;
+mod logros;
 
 // Paleta
 const BG: Color32 = Color32::from_rgb(14, 16, 22);
@@ -55,6 +56,7 @@ enum Action {
     OpenFolder(String),
     ChangeCover(String),
     ResetCover(String),
+    ShowAchievements(String),
 }
 
 pub struct LauncherApp {
@@ -79,6 +81,9 @@ pub struct LauncherApp {
     art_cache: ArtCache,
     art_rx: Option<Receiver<ArtMsg>>,
     settings_open: bool,
+    /// Juego cuya ventana de logros está abierta.
+    achievements_for: Option<String>,
+    ach_filter: logros::AchFilter,
     griddb_input: String,
     /// Carrusel del banner: posición y momento del último cambio.
     hero_idx: usize,
@@ -103,6 +108,8 @@ impl LauncherApp {
             art_cache: ArtCache::load(),
             art_rx: None,
             settings_open: false,
+            achievements_for: None,
+            ach_filter: Default::default(),
             griddb_input: String::new(),
             hero_idx: 0,
             hero_since: 0.0,
@@ -326,6 +333,10 @@ impl LauncherApp {
                     self.cover_attempt.remove(&id);
                 }
             }
+            Action::ShowAchievements(id) => {
+                self.achievements_for = Some(id);
+                self.ach_filter = Default::default();
+            }
             Action::ResetCover(id) => {
                 self.config.custom_covers.remove(&id);
                 self.config.save();
@@ -478,8 +489,9 @@ impl LauncherApp {
                         let is_fav = self.config.favorites.contains(&id);
                         let is_hidden = self.config.hidden.contains(&id);
                         let has_custom = self.config.custom_covers.contains_key(&id);
+                        let has_ach = game.achievements.is_some();
                         resp.context_menu(|ui| {
-                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, actions);
+                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, actions);
                         });
                     }
                 });
@@ -543,6 +555,12 @@ impl LauncherApp {
                     {
                         actions.push(Action::OpenFolder(game.id.clone()));
                     }
+                    if let Some(a) = &game.achievements {
+                        let text = icons::label(icons::TROPHY, &format!("Logros {}/{}", a.unlocked, a.total()));
+                        if ui.add(egui::Button::new(text).min_size(Vec2::new(0.0, 36.0))).clicked() {
+                            actions.push(Action::ShowAchievements(game.id.clone()));
+                        }
+                    }
                     if ui.add(egui::Button::new(icons::label(icons::IMAGE, "Portada…")).min_size(Vec2::new(0.0, 36.0))).clicked() {
                         actions.push(Action::ChangeCover(game.id.clone()));
                     }
@@ -561,13 +579,15 @@ impl eframe::App for LauncherApp {
         let mut actions = Vec::new();
         self.poll_art();
         self.settings_window(ui.ctx());
+        // Con la ventana de logros abierta, Enter y Escape no deben afectar a la vista de detrás.
+        let modal_open = self.achievements_for.is_some();
 
-        if ui.input(|i| i.key_pressed(egui::Key::Enter)) && !ui.ctx().egui_wants_keyboard_input() {
+        if !modal_open && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !ui.ctx().egui_wants_keyboard_input() {
             if let Some(id) = self.selected.clone() {
                 actions.push(Action::Launch(id));
             }
         }
-        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if !modal_open && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selected = None;
         }
 
@@ -619,6 +639,8 @@ impl eframe::App for LauncherApp {
                 .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(12, 0)))
                 .show(ui, |ui| self.grid(ui, &mut actions));
         }
+
+        self.achievements_window(ui.ctx());
 
         for action in actions {
             self.apply(action);
@@ -698,6 +720,7 @@ fn context_menu(
     is_fav: bool,
     is_hidden: bool,
     has_custom: bool,
+    has_achievements: bool,
     actions: &mut Vec<Action>,
 ) {
     let id = id.to_string();
@@ -709,6 +732,9 @@ fn context_menu(
     }
     if has_dir && ui.button(icons::label(icons::FOLDER, "Abrir carpeta")).clicked() {
         actions.push(Action::OpenFolder(id.clone()));
+    }
+    if has_achievements && ui.button(icons::label(icons::TROPHY, "Ver logros")).clicked() {
+        actions.push(Action::ShowAchievements(id.clone()));
     }
     ui.separator();
     if ui.button(icons::label(icons::IMAGE, "Cambiar portada…")).clicked() {

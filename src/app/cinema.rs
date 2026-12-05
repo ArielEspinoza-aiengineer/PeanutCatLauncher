@@ -218,6 +218,9 @@ impl LauncherApp {
         if let Some(s) = game.size_bytes {
             meta.push(format_size(s));
         }
+        if let Some(a) = &game.achievements {
+            meta.push(format!("{} de {} logros", a.unlocked, a.total()));
+        }
         painter.text(Pos2::new(x, meta_y), Align2::LEFT_TOP, meta.join("  •  "), FontId::proportional(13.0), SOFT);
         if let Some(g) = desc_galley {
             painter.galley(Pos2::new(x, meta_y + 24.0), g, Color32::WHITE);
@@ -287,6 +290,9 @@ impl LauncherApp {
                 }
                 if game.install_dir.is_some() && round_button(ui, icons::FOLDER, "Abrir carpeta") {
                     actions.push(Action::OpenFolder(game.id.clone()));
+                }
+                if game.achievements.is_some() && round_button(ui, icons::TROPHY, "Ver logros") {
+                    actions.push(Action::ShowAchievements(game.id.clone()));
                 }
             }
         }
@@ -779,7 +785,8 @@ fn card_interaction(resp: &egui::Response, game: &Game, config: &Config, actions
     let is_fav = config.favorites.contains(&id);
     let is_hidden = config.hidden.contains(&id);
     let has_custom = config.custom_covers.contains_key(&id);
-    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, actions));
+    let has_ach = game.achievements.is_some();
+    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, actions));
 }
 
 /// Tarjeta apaisada. `t` (0..1) es la animación de hover.
@@ -839,6 +846,9 @@ fn landscape_card(
         let mut meta = vec![client_name(game.source).to_string()];
         if let Some(s) = game.size_bytes {
             meta.push(format_size(s));
+        }
+        if let Some(a) = &game.achievements {
+            meta.push(format!("{}/{} logros", a.unlocked, a.total()));
         }
         painter.text(
             Pos2::new(rect.min.x + 12.0, rect.max.y - 22.0),

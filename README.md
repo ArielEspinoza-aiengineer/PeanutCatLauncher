@@ -17,6 +17,10 @@
 
 ![Vista cine de PeanutCatLauncher](docs/vista-cine.png)
 
+<p align="center">
+  <img src="docs/logros.png" width="720" alt="Ventana de logros de un juego">
+</p>
+
 ## Qué hace
 
 PeanutCatLauncher detecta los juegos que tienes instalados en Steam y en Epic Games Launcher,
@@ -37,6 +41,8 @@ y el overlay siguen funcionando.
   - API pública de la tienda de Steam (los juegos de Epic que también están en Steam se emparejan por nombre);
   - [SteamGridDB](https://www.steamgriddb.com) como respaldo opcional (clave gratuita en *Ajustes*).
 - **Carga rápida**: caché de imágenes en disco, reducción de imágenes enormes y un grupo fijo de hilos.
+- **Logros de Steam**: cuántos llevas y cuáles faltan, con nombres en español, iconos y fecha.
+  Se leen de los archivos locales de Steam (sin clave de API). Los juegos de Epic no los muestran.
 - **Mi lista** (favoritos), juegos ocultos, portadas personalizadas, búsqueda y orden por
   *jugados recientemente*.
 - **Iconos** [Material Symbols](https://fonts.google.com/icons) incrustados: sin emojis y sin depender de internet.
@@ -154,6 +160,7 @@ src/
 ├── app/cinema.rs     Vista cine: navegación, banner, mosaicos y filas
 ├── accesible/        App aparte para lectores de pantalla (NVDA)
 ├── library/
+│   ├── achievements.rs Logros de Steam (KeyValues binario)
 │   ├── steam.rs      Lectura de bibliotecas y arte local de Steam
 │   ├── epic.rs       Lectura de manifiestos de Epic
 │   └── vdf.rs        Parser del formato KeyValues (VDF/ACF) de Valve
