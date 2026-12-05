@@ -46,6 +46,38 @@ y el overlay siguen funcionando.
   <img src="docs/vista-cuadricula.png" width="720" alt="Vista cuadrícula con panel de detalles">
 </p>
 
+## Versión accesible para lectores de pantalla
+
+`PeanutCatLauncher-Accesible.exe` es una aplicación aparte, pensada para usarse con **NVDA**
+(también Narrador o JAWS) y solo con el teclado. Usa la misma biblioteca, favoritos e historial
+que el launcher visual.
+
+- Una sola columna con controles estándar: cuadro de búsqueda, filtros como botones de opción
+  y la lista de juegos como botones. Cada juego se lee como
+  *"Hollow Knight: Silksong — Steam, jugado hace 7 meses. 30 de 87"*.
+- **Anuncios hablados** (región en vivo de UI Automation): número de resultados al buscar,
+  filtro elegido, "Iniciando Balatro en Steam", "Añadido a Mi lista"…
+- Pantalla de detalles con *Jugar*, la información del juego en un cuadro de texto que se puede
+  leer línea a línea, *Mi lista*, *Abrir carpeta*, *Ocultar* y *Volver*.
+- Alto contraste, texto grande y un borde amarillo grueso en el control con el foco.
+
+| Tecla | Acción |
+|---|---|
+| Tab / Mayús+Tab | Moverse entre controles |
+| Flechas arriba / abajo | Recorrer la lista de juegos |
+| Inicio / Fin, Re Pág / Av Pág | Primer / último juego, saltar de 10 en 10 |
+| Una letra (en la lista) | Saltar al siguiente juego que empieza con esa letra |
+| Intro o Espacio | Abrir los detalles del juego |
+| Ctrl+Intro | Jugar directamente desde la lista |
+| Ctrl+F | Ir a la búsqueda |
+| Escape | Volver a la lista o borrar la búsqueda |
+| Ctrl+más / Ctrl+menos | Cambiar el tamaño del texto |
+| F1 | Escuchar la ayuda |
+
+<p align="center">
+  <img src="docs/vista-accesible.png" width="640" alt="Versión accesible: lista de juegos con el foco en Balatro">
+</p>
+
 ## Uso
 
 | Acción | Cómo |
@@ -62,7 +94,7 @@ y el overlay siguen funcionando.
 
 ### Descargar
 
-Descarga `PeanutCatLauncher.exe` desde la sección [**Releases**](https://github.com/ArielEspinoza-aiengineer/PeanutCatLauncher/releases) y ejecútalo. No necesita instalación.
+Descarga `PeanutCatLauncher.exe` (y, si usas lector de pantalla, `PeanutCatLauncher-Accesible.exe`) desde la sección [**Releases**](https://github.com/ArielEspinoza-aiengineer/PeanutCatLauncher/releases) y ejecútalo. No necesita instalación.
 
 ### Compilar desde el código
 
@@ -84,7 +116,7 @@ cd PeanutCatLauncher
 cargo build --release
 ```
 
-El ejecutable queda en `target\release\PeanutCatLauncher.exe`.
+Los ejecutables quedan en `target\release\`: `PeanutCatLauncher.exe` y `PeanutCatLauncher-Accesible.exe`.
 En compilaciones de depuración, `PeanutCatLauncher --list` imprime en consola los juegos detectados.
 
 ## Cómo funciona
@@ -120,6 +152,7 @@ src/
 ├── main.rs           Arranque de la ventana e icono
 ├── app.rs            Estado de la app, vista cuadrícula, ajustes, cargado de arte
 ├── app/cinema.rs     Vista cine: navegación, banner, mosaicos y filas
+├── accesible/        App aparte para lectores de pantalla (NVDA)
 ├── library/
 │   ├── steam.rs      Lectura de bibliotecas y arte local de Steam
 │   ├── epic.rs       Lectura de manifiestos de Epic
