@@ -133,7 +133,7 @@ fn resolve_all(requests: Vec<Request>, griddb_key: Option<&str>, mut emit: impl 
                 Ok(appid) => steam.push((req, appid, Art::default())),
                 Err(_) => leftover.push((req, Art::default())),
             },
-            Source::Epic => {
+            Source::Epic | Source::Custom => {
                 let local = catalog.get(&req.store_id).cloned().unwrap_or_default();
                 if local.has_images() {
                     emit(req.id, local);

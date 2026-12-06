@@ -47,6 +47,14 @@ y el overlay siguen funcionando.
   *Actualizar* (o *Reanudar* / *Actualizando*) y la portada lleva una etiqueta. En Steam abre la
   página de descargas. En Epic el estado se lee del registro de su launcher, así que es tan
   reciente como la última vez que estuvo abierto. El estado se revisa al volver a la ventana.
+- **Firma**: un dibujo a mano en trazos grises tenues que aparece abajo a la derecha al llegar al final del todo.
+- **Juegos propios**: botón *Añadir juego* para programas (`.exe`, accesos directos, `.bat`) y
+  juegos de emulador (el emulador más la ROM, o una carpeta entera de ROM). Hay plantillas de
+  argumentos para DuckStation, PCSX2, Project64, Dolphin, PPSSPP, mGBA, melonDS, RPCS3, Cemu,
+  Ryujinx y Citra; se pueden editar. Aparecen en *Mis juegos* con favoritos, portada propia y
+  «jugados recientemente». Quitarlos no borra nada del disco. Cada juego puede tener su propia
+  portada **vertical** (vista Cuadrícula) y su imagen **horizontal** (filas y banner de la vista Cine),
+  en JPG, PNG, WebP, GIF o BMP.
 - **Mi lista** (favoritos), juegos ocultos, portadas personalizadas, búsqueda y orden por
   *jugados recientemente*.
 - **Iconos** [Material Symbols](https://fonts.google.com/icons) incrustados: sin emojis y sin depender de internet.
@@ -99,6 +107,7 @@ que el launcher visual.
 | Buscar | Campo *Buscar* (o **Ctrl+F** en la vista cuadrícula) |
 | Quitar la selección | **Esc** |
 | Cambiar de vista | Botones *Cuadrícula* / *Vista cine* |
+| Añadir un programa o juego de emulador | Botón *Añadir juego* |
 
 ## Instalación
 

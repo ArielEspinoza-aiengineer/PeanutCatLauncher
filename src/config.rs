@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::library::custom::CustomGame;
+
 #[derive(Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
@@ -13,12 +15,16 @@ pub struct Config {
     pub hidden: HashSet<String>,
     /// Portadas elegidas a mano: id de juego -> ruta de imagen.
     pub custom_covers: HashMap<String, String>,
+    /// Imágenes horizontales elegidas a mano (filas, tarjetas y banner): id de juego -> ruta.
+    pub custom_banners: HashMap<String, String>,
     /// Última vez que se lanzó desde este launcher (segundos Unix).
     pub last_launched: HashMap<String, u64>,
     /// `true` = cuadrícula clásica; `false` (por defecto) = vista cine.
     pub grid_view: bool,
     /// Clave opcional de la API de SteamGridDB (la pega el usuario en Ajustes).
     pub steamgriddb_key: Option<String>,
+    /// Programas y juegos de emulador añadidos a mano.
+    pub custom_games: Vec<CustomGame>,
 }
 
 impl Config {

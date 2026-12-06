@@ -12,8 +12,10 @@ use eframe::egui::{
 use crate::art::{self, Art, ArtCache, ArtMsg};
 use crate::config::Config;
 use crate::icons;
+use crate::library::custom::{CustomGame, GameForm};
 use crate::library::{self, Game, Source, UpdateState};
 
+mod agregar;
 mod cinema;
 mod logros;
 
@@ -27,6 +29,7 @@ const MUTED: Color32 = Color32::from_rgb(140, 146, 165);
 const STEAM_COLOR: Color32 = Color32::from_rgb(27, 120, 200);
 const EPIC_COLOR: Color32 = Color32::from_rgb(60, 60, 66);
 const FAV_COLOR: Color32 = Color32::from_rgb(255, 196, 61);
+const LOCAL_COLOR: Color32 = Color32::from_rgb(112, 84, 190);
 const UPDATE_COLOR: Color32 = Color32::from_rgb(26, 117, 214);
 
 const CARD_W: f32 = 160.0;
@@ -41,6 +44,7 @@ enum Filter {
     Epic,
     Favorites,
     Recent,
+    Custom,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -56,8 +60,11 @@ enum Action {
     ToggleHidden(String),
     OpenFolder(String),
     ChangeCover(String),
+    ChangeBanner(String),
     ResetCover(String),
     ShowAchievements(String),
+    EditCustom(String),
+    RemoveCustom(String),
 }
 
 pub struct LauncherApp {
@@ -85,6 +92,9 @@ pub struct LauncherApp {
     /// Juego cuya ventana de logros está abierta.
     achievements_for: Option<String>,
     ach_filter: logros::AchFilter,
+    /// Formulario «Añadir / Editar juego» abierto.
+    form: Option<GameForm>,
+    confirm_remove: Option<String>,
     was_focused: bool,
     last_refresh: Instant,
     griddb_input: String,
@@ -113,6 +123,8 @@ impl LauncherApp {
             settings_open: false,
             achievements_for: None,
             ach_filter: Default::default(),
+            form: None,
+            confirm_remove: None,
             was_focused: true,
             last_refresh: Instant::now(),
             griddb_input: String::new(),
@@ -207,14 +219,14 @@ impl LauncherApp {
         if game.developer.is_none() {
             game.developer = art.developer.clone();
         }
-        for prefix in ["", "land:", "hero:", "logo:"] {
-            self.cover_attempt.remove(&format!("{prefix}{id}"));
-        }
+        self.forget_cover_attempts(id);
     }
 
     fn rescan(&mut self) {
         let result = library::scan_all();
         self.games = result.games;
+        self.games.extend(self.config.custom_games.iter().map(CustomGame::to_game));
+        self.games.sort_by_key(|g| g.name.to_lowercase());
         self.warnings = result.warnings;
         self.cover_attempt.clear();
         let cached: Vec<(String, Art)> =
@@ -248,6 +260,32 @@ impl LauncherApp {
         }
     }
 
+    /// Elige una imagen: la vertical (portada) o la horizontal (filas, tarjetas y banner).
+    fn pick_image(&mut self, id: &str, horizontal: bool) {
+        let title = if horizontal { "Elegir imagen horizontal" } else { "Elegir portada vertical" };
+        let file = rfd::FileDialog::new()
+            .set_title(title)
+            .add_filter("Imágenes", &["jpg", "jpeg", "png", "webp", "gif", "bmp"])
+            .pick_file();
+        let Some(path) = file else { return };
+        if let Err(e) = crate::library::custom::check_image(&path.to_string_lossy()) {
+            self.set_status(e);
+            return;
+        }
+        let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
+        let map = if horizontal { &mut self.config.custom_banners } else { &mut self.config.custom_covers };
+        map.insert(id.to_string(), uri);
+        self.config.save();
+        self.forget_cover_attempts(id);
+    }
+
+    /// Vuelve a probar todas las imágenes de un juego (portada, apaisada, banner y logo).
+    fn forget_cover_attempts(&mut self, id: &str) {
+        for prefix in ["", "land:", "hero:", "logo:"] {
+            self.cover_attempt.remove(&format!("{prefix}{id}"));
+        }
+    }
+
     fn set_cinema(&mut self, on: bool) {
         self.cinema = on;
         self.config.grid_view = !on;
@@ -277,6 +315,7 @@ impl LauncherApp {
                 Filter::Epic => g.source == Source::Epic,
                 Filter::Favorites => self.config.favorites.contains(&g.id),
                 Filter::Recent => self.last_played(g).is_some(),
+                Filter::Custom => g.source == Source::Custom,
             })
             .filter(|(_, g)| query.is_empty() || g.name.to_lowercase().contains(&query))
             .map(|(i, _)| i)
@@ -302,6 +341,18 @@ impl LauncherApp {
 
     fn launch(&mut self, id: &str) {
         let Some(game) = self.game(id).cloned() else { return };
+        // Programas y juegos de emulador añadidos a mano: se inician directamente.
+        if let Some(custom) = &game.custom {
+            match custom.launch() {
+                Ok(()) => {
+                    self.config.last_launched.insert(game.id.clone(), now_secs());
+                    self.config.save();
+                    self.set_status(format!("Iniciando {}…", game.name));
+                }
+                Err(e) => self.set_status(format!("No se pudo iniciar {}: {e}", game.name)),
+            }
+            return;
+        }
         // Con actualización pendiente, "jugar" abre el cliente para actualizar.
         if game.update.is_some() {
             match open::that(&game.update_uri) {
@@ -353,26 +404,19 @@ impl LauncherApp {
                     }
                 }
             }
-            Action::ChangeCover(id) => {
-                let file = rfd::FileDialog::new()
-                    .set_title("Elegir portada")
-                    .add_filter("Imágenes", &["jpg", "jpeg", "png"])
-                    .pick_file();
-                if let Some(path) = file {
-                    let uri = format!("file://{}", path.to_string_lossy().replace('\\', "/"));
-                    self.config.custom_covers.insert(id.clone(), uri);
-                    self.config.save();
-                    self.cover_attempt.remove(&id);
-                }
-            }
+            Action::ChangeCover(id) => self.pick_image(&id, false),
+            Action::ChangeBanner(id) => self.pick_image(&id, true),
             Action::ShowAchievements(id) => {
                 self.achievements_for = Some(id);
                 self.ach_filter = Default::default();
             }
+            Action::EditCustom(id) => self.open_edit_form(&id),
+            Action::RemoveCustom(id) => self.confirm_remove = Some(id),
             Action::ResetCover(id) => {
                 self.config.custom_covers.remove(&id);
+                self.config.custom_banners.remove(&id);
                 self.config.save();
-                self.cover_attempt.remove(&id);
+                self.forget_cover_attempts(&id);
             }
         }
     }
@@ -408,6 +452,9 @@ impl LauncherApp {
                 if ui.button(icons::label(icons::SETTINGS, "Ajustes")).clicked() {
                     self.settings_open = true;
                 }
+                if ui.button(icons::label(icons::ADD, "Añadir juego")).on_hover_text("Un .exe o un juego de emulador").clicked() {
+                    self.open_add_form();
+                }
                 if ui.button(icons::label(icons::MOVIE, "Vista cine")).on_hover_text("Banner y filas de juegos").clicked() {
                     self.set_cinema(true);
                 }
@@ -423,12 +470,14 @@ impl LauncherApp {
                     .filter(|g| src.is_none_or(|s| g.source == s))
                     .count()
             };
-            let (all, steam, epic) = (counts(None), counts(Some(Source::Steam)), counts(Some(Source::Epic)));
+            let (all, steam, epic, mine) =
+                (counts(None), counts(Some(Source::Steam)), counts(Some(Source::Epic)), counts(Some(Source::Custom)));
             let favs = self.config.favorites.len();
             for (f, label) in [
                 (Filter::All, format!("Todos ({all})")),
                 (Filter::Steam, format!("Steam ({steam})")),
                 (Filter::Epic, format!("Epic ({epic})")),
+                (Filter::Custom, format!("Mis juegos ({mine})")),
                 (Filter::Favorites, format!("{}  Favoritos ({favs})", icons::STAR)),
                 (Filter::Recent, icons::label(icons::HISTORY, "Recientes")),
             ] {
@@ -520,16 +569,17 @@ impl LauncherApp {
                         let has_dir = game.install_dir.is_some();
                         let is_fav = self.config.favorites.contains(&id);
                         let is_hidden = self.config.hidden.contains(&id);
-                        let has_custom = self.config.custom_covers.contains_key(&id);
+                        let has_custom = self.config.custom_covers.contains_key(&id) || self.config.custom_banners.contains_key(&id);
                         let has_ach = game.achievements.is_some();
                         let update = game.update;
+                        let is_custom_game = game.custom.is_some();
                         resp.context_menu(|ui| {
-                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, actions);
+                            context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, is_custom_game, actions);
                         });
                     }
                 });
             }
-            ui.add_space(16.0);
+            signature(ui, 12.0);
         });
     }
 
@@ -596,8 +646,11 @@ impl LauncherApp {
                             actions.push(Action::ShowAchievements(game.id.clone()));
                         }
                     }
-                    if ui.add(egui::Button::new(icons::label(icons::IMAGE, "Portada…")).min_size(Vec2::new(0.0, 36.0))).clicked() {
+                    if ui.add(egui::Button::new(icons::label(icons::IMAGE, "Vertical…")).min_size(Vec2::new(0.0, 36.0))).on_hover_text("Cambiar la portada vertical").clicked() {
                         actions.push(Action::ChangeCover(game.id.clone()));
+                    }
+                    if ui.add(egui::Button::new(icons::label(icons::IMAGE, "Horizontal…")).min_size(Vec2::new(0.0, 36.0))).on_hover_text("Cambiar la imagen horizontal (filas y banner)").clicked() {
+                        actions.push(Action::ChangeBanner(game.id.clone()));
                     }
                     let hide_label = if is_hidden { icons::label(icons::VISIBILITY, "Mostrar") } else { icons::label(icons::VISIBILITY_OFF, "Ocultar") };
                     if ui.add(egui::Button::new(hide_label).min_size(Vec2::new(0.0, 36.0))).clicked() {
@@ -616,7 +669,7 @@ impl eframe::App for LauncherApp {
         self.refresh_on_focus(ui.ctx());
         self.settings_window(ui.ctx());
         // Con la ventana de logros abierta, Enter y Escape no deben afectar a la vista de detrás.
-        let modal_open = self.achievements_for.is_some();
+        let modal_open = self.achievements_for.is_some() || self.form.is_some() || self.confirm_remove.is_some();
 
         if !modal_open && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !ui.ctx().egui_wants_keyboard_input() {
             if let Some(id) = self.selected.clone() {
@@ -637,7 +690,7 @@ impl eframe::App for LauncherApp {
         let status = self
             .status
             .as_ref()
-            .filter(|(_, t)| t.elapsed() < Duration::from_secs(5))
+            .filter(|(_, t)| t.elapsed() < Duration::from_secs(9))
             .map(|(m, _)| m.clone());
         if status.is_some() || !self.warnings.is_empty() {
             egui::Panel::bottom("status")
@@ -677,6 +730,8 @@ impl eframe::App for LauncherApp {
         }
 
         self.achievements_window(ui.ctx());
+        self.form_window(ui.ctx());
+        self.confirm_remove_window(ui.ctx());
 
         for action in actions {
             self.apply(action);
@@ -758,6 +813,7 @@ fn context_menu(
     has_custom: bool,
     has_achievements: bool,
     update: Option<UpdateState>,
+    is_custom_game: bool,
     actions: &mut Vec<Action>,
 ) {
     let id = id.to_string();
@@ -774,11 +830,22 @@ fn context_menu(
     if has_achievements && ui.button(icons::label(icons::TROPHY, "Ver logros")).clicked() {
         actions.push(Action::ShowAchievements(id.clone()));
     }
+    if is_custom_game {
+        if ui.button(icons::label(icons::EDIT, "Editar…")).clicked() {
+            actions.push(Action::EditCustom(id.clone()));
+        }
+        if ui.button(icons::label(icons::DELETE, "Quitar de la biblioteca")).clicked() {
+            actions.push(Action::RemoveCustom(id.clone()));
+        }
+    }
     ui.separator();
-    if ui.button(icons::label(icons::IMAGE, "Cambiar portada…")).clicked() {
+    if ui.button(icons::label(icons::IMAGE, "Cambiar portada vertical…")).clicked() {
         actions.push(Action::ChangeCover(id.clone()));
     }
-    if has_custom && ui.button(icons::label(icons::REFRESH, "Restaurar portada")).clicked() {
+    if ui.button(icons::label(icons::IMAGE, "Cambiar imagen horizontal…")).clicked() {
+        actions.push(Action::ChangeBanner(id.clone()));
+    }
+    if has_custom && ui.button(icons::label(icons::REFRESH, "Restaurar imágenes")).clicked() {
         actions.push(Action::ResetCover(id.clone()));
     }
     let hide = if is_hidden { icons::label(icons::VISIBILITY, "Mostrar juego") } else { icons::label(icons::VISIBILITY_OFF, "Ocultar juego") };
@@ -790,6 +857,24 @@ fn context_menu(
 /// Icono de "reproducir" (Material Symbols, relleno).
 fn play_icon(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     icons::paint(painter, icons::PLAY, center, size * 1.7, color, true);
+}
+
+/// Firma dibujada a mano: trazos grises muy tenues, al final del contenido (abajo a la derecha).
+/// Solo se ve al llegar al final del desplazamiento; no queda fija en pantalla.
+fn signature(ui: &mut egui::Ui, margin_right: f32) {
+    const W: f32 = 200.0;
+    const H: f32 = W * 336.0 / 529.0;
+    ui.add_space(36.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), H + 40.0), Sense::hover());
+    let art = Rect::from_min_size(
+        Pos2::new(rect.max.x - margin_right - W, rect.min.y),
+        Vec2::new(W, H),
+    );
+    if ui.is_rect_visible(art) {
+        egui::Image::new(egui::include_image!("../assets/firma.png"))
+            .tint(Color32::from_rgba_unmultiplied(185, 188, 198, 70))
+            .paint_at(ui, art);
+    }
 }
 
 fn update_glyph(state: UpdateState) -> char {
@@ -847,6 +932,30 @@ fn load_image(
 }
 
 /// Portadas verticales: la personalizada primero.
+/// Imágenes para tarjetas apaisadas: la horizontal que eligió el usuario, luego las apaisadas
+/// del juego y, si no hay ninguna, las verticales (la elegida por el usuario primero).
+fn landscape_candidates<'a>(game: &'a Game, config: &'a Config) -> Vec<&'a str> {
+    config
+        .custom_banners
+        .get(&game.id)
+        .map(String::as_str)
+        .into_iter()
+        .chain(game.landscapes.iter().map(String::as_str))
+        .chain(cover_candidates(game, config))
+        .collect()
+}
+
+/// Imágenes para el banner grande: la horizontal elegida por el usuario y luego el arte del juego.
+fn hero_candidates<'a>(game: &'a Game, config: &'a Config) -> Vec<&'a str> {
+    config
+        .custom_banners
+        .get(&game.id)
+        .map(String::as_str)
+        .into_iter()
+        .chain(game.heroes.iter().map(String::as_str))
+        .collect()
+}
+
 fn cover_candidates<'a>(game: &'a Game, config: &'a Config) -> Vec<&'a str> {
     config
         .custom_covers
@@ -921,6 +1030,7 @@ fn draw_cover(
         let color = match game.source {
             Source::Steam => STEAM_COLOR,
             Source::Epic => EPIC_COLOR,
+            Source::Custom => LOCAL_COLOR,
         };
         let badge = Rect::from_min_size(rect.min + Vec2::new(8.0, 8.0), Vec2::new(label.len() as f32 * 7.5 + 10.0, 18.0));
         painter.rect_filled(badge, CornerRadius::same(4), color.gamma_multiply(0.92));
@@ -1018,6 +1128,7 @@ fn badge(ui: &mut egui::Ui, source: Source) {
     let color = match source {
         Source::Steam => STEAM_COLOR,
         Source::Epic => EPIC_COLOR,
+        Source::Custom => LOCAL_COLOR,
     };
     egui::Frame::new()
         .fill(color)
@@ -1059,6 +1170,7 @@ fn client_name(source: Source) -> &'static str {
     match source {
         Source::Steam => "Steam",
         Source::Epic => "Epic Games",
+        Source::Custom => "Mis juegos",
     }
 }
 

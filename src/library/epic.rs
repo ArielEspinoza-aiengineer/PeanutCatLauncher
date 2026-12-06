@@ -94,6 +94,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
             // Sin `silent`, para que se vea el cliente actualizando.
             update_uri: launch_uri.replace("&silent=true", ""),
             update,
+            custom: None,
             launch_uri,
             store_id: m.catalog_item_id.clone(),
             description: None,

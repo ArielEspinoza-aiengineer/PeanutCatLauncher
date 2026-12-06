@@ -42,6 +42,7 @@ enum Icon {
     Steam,
     Epic,
     Grid,
+    Custom,
 }
 
 impl LauncherApp {
@@ -74,7 +75,7 @@ impl LauncherApp {
                             });
                         }
                     }
-                    ui.add_space(56.0);
+                    signature(ui, SIDE);
                 });
                 self.cinema_scroll = out.state.clamped_offset().y;
                 self.nav_bar(ui.ctx(), panel);
@@ -116,6 +117,7 @@ impl LauncherApp {
             ("Mi lista".to_string(), pick(&|g| self.config.favorites.contains(&g.id))),
             ("Juegos de Steam".to_string(), pick(&|g| g.source == Source::Steam)),
             ("Juegos de Epic Games".to_string(), pick(&|g| g.source == Source::Epic)),
+            ("Mis juegos".to_string(), pick(&|g| g.source == Source::Custom)),
             (
                 "Para una partida rápida".to_string(),
                 pick(&|g| g.size_bytes.is_some_and(|s| s < 2 * GIB)),
@@ -129,7 +131,7 @@ impl LauncherApp {
 
     fn hero(&mut self, ui: &mut egui::Ui, visible: &[usize], actions: &mut Vec<Action>) {
         let w = ui.available_width();
-        let tile_w = (w - SIDE * 2.0 - 16.0 * 4.0) / 5.0;
+        let tile_w = (w - SIDE * 2.0 - 16.0 * 5.0) / 6.0;
         let tile_h = (tile_w * 0.56).clamp(90.0, 170.0);
         let h = (w * 0.50).clamp(470.0, 760.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h + tile_h * 0.35), Sense::hover());
@@ -152,6 +154,7 @@ impl LauncherApp {
             let (title, hint) = match self.filter {
                 Filter::Favorites => ("Tu lista está vacía", "Pulsa + en cualquier juego para añadirlo a Mi lista."),
                 Filter::Recent => ("Aún no has jugado nada", "Los juegos que abras aparecerán aquí."),
+                Filter::Custom => ("Aún no has añadido juegos", "Pulsa «Añadir juego» para agregar un .exe o un juego de emulador."),
                 _ => ("No hay juegos aquí", "Prueba con otra tienda o pulsa Recargar en la vista Cuadrícula."),
             };
             let c = Pos2::new(hero_rect.center().x, hero_rect.min.y + h * 0.42);
@@ -164,20 +167,29 @@ impl LauncherApp {
         let game = self.games[idx].clone();
 
         // Fondo: banner grande, o portada a la derecha si no hay banner
-        let heroes: Vec<&str> = game.heroes.iter().map(String::as_str).collect();
+        let heroes = hero_candidates(&game, &self.config);
         match load_image(ui.ctx(), &mut self.cover_attempt, &format!("hero:{}", game.id), &heroes) {
             Img::Ready(tex) => paint_image_cover(ui, tex, hero_rect, CornerRadius::ZERO),
             _ => {
-                draw_placeholder_bg(&painter, hero_rect, &game.name, CornerRadius::ZERO);
                 let covers = cover_candidates(&game, &self.config);
-                if let Img::Ready(tex) = load_image(ui.ctx(), &mut self.cover_attempt, &game.id, &covers) {
-                    let ch = h * 0.72;
-                    let cw = ch * tex.size.x / tex.size.y;
-                    let r = Rect::from_min_size(
-                        Pos2::new(hero_rect.max.x - cw - w * 0.12, hero_rect.min.y + h * 0.12),
-                        Vec2::new(cw, ch),
-                    );
-                    egui::Image::from_texture(tex).corner_radius(10).paint_at(ui, r);
+                match load_image(ui.ctx(), &mut self.cover_attempt, &game.id, &covers) {
+                    // Una imagen apaisada se usa como fondo, no como póster.
+                    Img::Ready(tex) if tex.size.x / tex.size.y > 1.2 => paint_image_cover(ui, tex, hero_rect, CornerRadius::ZERO),
+                    Img::Ready(tex) => {
+                        draw_placeholder_bg(&painter, hero_rect, &game.name, CornerRadius::ZERO);
+                        // Póster vertical a la derecha, debajo de la barra y del selector de tienda.
+                        let aspect = tex.size.x / tex.size.y;
+                        let top = hero_rect.min.y + BAR_H + 80.0;
+                        let mut ch = (hero_rect.max.y - tile_h * 0.65 - 40.0 - top).clamp(160.0, h * 0.7);
+                        let mut cw = ch * aspect;
+                        if cw > w * 0.3 {
+                            cw = w * 0.3;
+                            ch = cw / aspect;
+                        }
+                        let r = Rect::from_min_size(Pos2::new(hero_rect.max.x - cw - w * 0.1, top), Vec2::new(cw, ch));
+                        egui::Image::from_texture(tex).corner_radius(10).paint_at(ui, r);
+                    }
+                    _ => draw_placeholder_bg(&painter, hero_rect, &game.name, CornerRadius::ZERO),
                 }
             }
         }
@@ -330,7 +342,7 @@ impl LauncherApp {
 
     /// Pastilla "Para ti | Steam | Epic Games" centrada en el banner.
     fn store_pill(&mut self, ui: &mut egui::Ui, center: Pos2) {
-        let items = [(Filter::All, "Para ti"), (Filter::Steam, "Steam"), (Filter::Epic, "Epic Games")];
+        let items = [(Filter::All, "Para ti"), (Filter::Steam, "Steam"), (Filter::Epic, "Epic Games"), (Filter::Custom, "Mis juegos")];
         let font = FontId::proportional(14.0);
         let widths: Vec<f32> = items
             .iter()
@@ -368,6 +380,7 @@ impl LauncherApp {
         let in_tile = |filter: Filter, g: &Game| match filter {
             Filter::Steam => g.source == Source::Steam,
             Filter::Epic => g.source == Source::Epic,
+            Filter::Custom => g.source == Source::Custom,
             Filter::Favorites => self.config.favorites.contains(&g.id),
             Filter::Recent => self.last_played(g).is_some(),
             Filter::All => true,
@@ -375,6 +388,7 @@ impl LauncherApp {
         let tiles = [
             (Filter::Steam, Icon::Steam, "STEAM"),
             (Filter::Epic, Icon::Epic, "EPIC GAMES"),
+            (Filter::Custom, Icon::Custom, "MIS JUEGOS"),
             (Filter::Favorites, Icon::Star, "MI LISTA"),
             (Filter::Recent, Icon::Clock, "RECIENTES"),
             (Filter::All, Icon::Grid, "TODOS"),
@@ -428,8 +442,7 @@ impl LauncherApp {
                         Pos2::new(rect.min.x + rect.width() * j as f32 / k, rect.min.y),
                         Vec2::new(rect.width() / k, rect.height()),
                     );
-                    let mut c: Vec<&str> = g.landscapes.iter().map(String::as_str).collect();
-                    c.extend(cover_candidates(g, &self.config));
+                    let c = landscape_candidates(g, &self.config);
                     if let Img::Ready(tex) = load_image(ui.ctx(), &mut self.cover_attempt, &format!("land:{}", g.id), &c) {
                         let first = j == 0;
                         let last = j + 1 == sample.len();
@@ -662,6 +675,7 @@ impl LauncherApp {
                     (Filter::Recent, Icon::Clock, "Recientes"),
                     (Filter::Steam, Icon::Steam, "Steam"),
                     (Filter::Epic, Icon::Epic, "Epic Games"),
+                    (Filter::Custom, Icon::Custom, "Mis juegos"),
                 ];
                 let font = FontId::proportional(14.0);
                 let full: Vec<f32> = items
@@ -672,7 +686,7 @@ impl LauncherApp {
                     .collect();
                 // Si los textos no caben entre el logo y el buscador, solo iconos (con tooltip).
                 let left_end = rect.min.x + SIDE + 230.0;
-                let right_start = rect.max.x - 480.0;
+                let right_start = rect.max.x - 610.0;
                 let gap = 28.0;
                 let full_total: f32 = full.iter().sum::<f32>() + gap * (items.len() as f32 - 1.0);
                 let compact = rect.center().x - full_total / 2.0 < left_end
@@ -720,7 +734,7 @@ impl LauncherApp {
                 ui.scope_builder(
                     UiBuilder::new()
                         .max_rect(Rect::from_min_max(
-                            Pos2::new(rect.max.x - 470.0, rect.min.y),
+                            Pos2::new(rect.max.x - 600.0, rect.min.y),
                             Pos2::new(rect.max.x - SIDE + 8.0, rect.max.y),
                         ))
                         .layout(Layout::right_to_left(egui::Align::Center)),
@@ -730,6 +744,9 @@ impl LauncherApp {
                         }
                         if ui.button(icons::label(icons::SETTINGS, "Ajustes")).clicked() {
                             self.settings_open = true;
+                        }
+                        if ui.button(icons::label(icons::ADD, "Añadir juego")).on_hover_text("Un .exe o un juego de emulador").clicked() {
+                            self.open_add_form();
                         }
                         ui.add_space(6.0);
                         ui.add(
@@ -772,6 +789,7 @@ fn draw_icon(painter: &egui::Painter, icon: Icon, r: Rect, color: Color32) {
         Icon::Steam => (icons::GAMEPAD, false),
         Icon::Epic => (icons::SHIELD, false),
         Icon::Grid => (icons::GRID, false),
+        Icon::Custom => (icons::GAME_ASSET, false),
     };
     icons::paint(painter, glyph, r.center(), r.width() * 1.2, color, filled);
 }
@@ -787,10 +805,11 @@ fn card_interaction(resp: &egui::Response, game: &Game, config: &Config, actions
     let has_dir = game.install_dir.is_some();
     let is_fav = config.favorites.contains(&id);
     let is_hidden = config.hidden.contains(&id);
-    let has_custom = config.custom_covers.contains_key(&id);
+    let has_custom = config.custom_covers.contains_key(&id) || config.custom_banners.contains_key(&id);
     let has_ach = game.achievements.is_some();
     let update = game.update;
-    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, actions));
+    let is_custom_game = game.custom.is_some();
+    resp.context_menu(|ui| context_menu(ui, &id, has_dir, is_fav, is_hidden, has_custom, has_ach, update, is_custom_game, actions));
 }
 
 /// Tarjeta apaisada. `t` (0..1) es la animación de hover.
@@ -811,8 +830,7 @@ fn landscape_card(
         Color32::from_black_alpha((60.0 + 90.0 * t) as u8),
     );
 
-    let mut candidates: Vec<&str> = game.landscapes.iter().map(String::as_str).collect();
-    candidates.extend(cover_candidates(game, config));
+    let candidates = landscape_candidates(game, config);
     match load_image(ui.ctx(), attempts, &format!("land:{}", game.id), &candidates) {
         Img::Ready(tex) => paint_image_cover(ui, tex, rect, radius),
         state => {

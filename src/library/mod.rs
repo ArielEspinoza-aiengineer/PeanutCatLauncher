@@ -1,4 +1,5 @@
 pub mod achievements;
+pub mod custom;
 pub mod epic;
 pub mod steam;
 pub mod updates;
@@ -15,6 +16,8 @@ pub use updates::UpdateState;
 pub enum Source {
     Steam,
     Epic,
+    /// Programas y emuladores añadidos a mano.
+    Custom,
 }
 
 impl Source {
@@ -22,6 +25,7 @@ impl Source {
         match self {
             Source::Steam => "STEAM",
             Source::Epic => "EPIC",
+            Source::Custom => "LOCAL",
         }
     }
 }
@@ -53,6 +57,8 @@ pub struct Game {
     pub update: Option<UpdateState>,
     /// URI que abre el cliente para actualizar.
     pub update_uri: String,
+    /// Programa o emulador añadido a mano (se inicia directamente, sin cliente).
+    pub custom: Option<Arc<custom::CustomGame>>,
     /// Última vez jugado según el cliente (segundos Unix).
     pub last_played: Option<u64>,
     pub size_bytes: Option<u64>,

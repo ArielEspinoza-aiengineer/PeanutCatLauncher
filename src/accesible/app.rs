@@ -9,6 +9,7 @@ use eframe::egui::{
 
 use crate::art::{self, ArtCache, ArtMsg};
 use crate::config::Config;
+use crate::library::custom::{CustomGame, FormMode, GameForm, preset_for};
 use crate::library::{self, Game, Source, UpdateState};
 
 // Alto contraste
@@ -35,6 +36,7 @@ enum Filter {
     Epic,
     Favorites,
     Recent,
+    Custom,
 }
 
 impl Filter {
@@ -45,6 +47,7 @@ impl Filter {
             Filter::Epic => "Epic Games",
             Filter::Favorites => "Mi lista",
             Filter::Recent => "Jugados recientemente",
+            Filter::Custom => "Mis juegos",
         }
     }
 }
@@ -60,6 +63,9 @@ enum Screen {
     List,
     Details(String),
     Achievements(String),
+    /// Formulario añadir / editar juego propio.
+    Form,
+    ConfirmRemove(String),
 }
 
 #[derive(Clone, PartialEq)]
@@ -67,6 +73,8 @@ enum FocusTarget {
     Search,
     FirstGame,
     FirstAchievement,
+    FormFirst,
+    Back,
     Game(String),
     Play,
 }
@@ -93,6 +101,7 @@ pub struct AccessibleApp {
     started: bool,
     was_focused: bool,
     last_refresh: Instant,
+    form: GameForm,
 }
 
 impl AccessibleApp {
@@ -117,6 +126,7 @@ impl AccessibleApp {
             started: false,
             was_focused: true,
             last_refresh: Instant::now(),
+            form: GameForm::default(),
         };
         app.rescan();
         app.start_description_search(&cc.egui_ctx);
@@ -128,11 +138,13 @@ impl AccessibleApp {
     fn rescan(&mut self) {
         let result = library::scan_all();
         self.games = result.games;
+        self.games.extend(self.config.custom_games.iter().map(CustomGame::to_game));
+        self.games.sort_by_key(|g| g.name.to_lowercase());
         self.warnings = result.warnings;
         for game in &mut self.games {
             if let Some(a) = self.art_cache.games.get(&game.id) {
-                game.description = a.description.clone();
-                game.developer = a.developer.clone();
+                game.description = a.description.clone().or(game.description.take());
+                game.developer = a.developer.clone().or(game.developer.take());
             }
         }
     }
@@ -216,6 +228,7 @@ impl AccessibleApp {
                 Filter::Epic => g.source == Source::Epic,
                 Filter::Favorites => self.config.favorites.contains(&g.id),
                 Filter::Recent => self.last_played(g).is_some(),
+                Filter::Custom => g.source == Source::Custom,
             }
     }
 
@@ -263,6 +276,18 @@ impl AccessibleApp {
 
     fn launch(&mut self, id: &str) {
         let Some(g) = self.games.iter().find(|g| g.id == id).cloned() else { return };
+        if let Some(custom) = &g.custom {
+            match custom.launch() {
+                Ok(()) => {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    self.config.last_launched.insert(g.id.clone(), now);
+                    self.config.save();
+                    self.announce(format!("Iniciando {}.", g.name), true);
+                }
+                Err(e) => self.announce(format!("No se pudo iniciar {}: {e}", g.name), true),
+            }
+            return;
+        }
         if g.update.is_some() {
             match open::that(&g.update_uri) {
                 Ok(()) => self.announce(format!("Abriendo {} para actualizar {}.", client_name(g.source), g.name), true),
@@ -309,10 +334,20 @@ impl AccessibleApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
             match self.screen.clone() {
-                Screen::Achievements(id) => {
+                Screen::Achievements(id) | Screen::ConfirmRemove(id) => {
                     self.screen = Screen::Details(id);
                     self.focus_request = Some(FocusTarget::Play);
                 }
+                Screen::Form => match self.form.editing.clone() {
+                    Some(id) => {
+                        self.screen = Screen::Details(id);
+                        self.focus_request = Some(FocusTarget::Play);
+                    }
+                    None => {
+                        self.screen = Screen::List;
+                        self.focus_request = Some(FocusTarget::Search);
+                    }
+                },
                 Screen::Details(id) => {
                     self.screen = Screen::List;
                     self.focus_request = Some(FocusTarget::Game(id));
@@ -412,7 +447,7 @@ impl AccessibleApp {
         // Filtros
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Mostrar:").strong());
-            for f in [Filter::All, Filter::Steam, Filter::Epic, Filter::Favorites, Filter::Recent] {
+            for f in [Filter::All, Filter::Steam, Filter::Epic, Filter::Custom, Filter::Favorites, Filter::Recent] {
                 let text = format!("{} ({})", f.name(), self.count(f));
                 let resp = stable(ui, ("filtro", f.name()), |ui| ui.radio_value(&mut self.filter, f, text));
                 focus_ring(ui, &resp);
@@ -498,6 +533,12 @@ impl AccessibleApp {
         // Pie
         ui.add_space(8.0);
         ui.horizontal(|ui| {
+            if big_button(ui, "Añadir juego").clicked() {
+                self.form = GameForm::default();
+                self.screen = Screen::Form;
+                self.focus_request = Some(FocusTarget::FormFirst);
+                self.announce("Añadir juego. Elige si es un programa, un juego de emulador o una carpeta de juegos.", false);
+            }
             if big_button(ui, "Recargar biblioteca").clicked() {
                 self.rescan();
                 self.announce(format!("Biblioteca recargada: {} juegos.", self.games.len()), false);
@@ -588,6 +629,18 @@ impl AccessibleApp {
                     }
                 }
             }
+            if let Some(custom) = g.custom.clone() {
+                if big_button(ui, "Editar juego").clicked() {
+                    self.form = GameForm::from_game(&custom);
+                    self.screen = Screen::Form;
+                    self.focus_request = Some(FocusTarget::FormFirst);
+                    self.announce(format!("Editando {}.", g.name), false);
+                }
+                if big_button(ui, "Quitar de la biblioteca").clicked() {
+                    self.screen = Screen::ConfirmRemove(g.id.clone());
+                    self.focus_request = Some(FocusTarget::Back);
+                }
+            }
             let hide_text = if is_hidden { "Volver a mostrar en la lista" } else { "Ocultar de la lista" };
             if big_button(ui, hide_text).clicked() {
                 if is_hidden {
@@ -644,6 +697,160 @@ impl AccessibleApp {
                 if resp.gained_focus() {
                     resp.scroll_to_me(Some(Align::Center));
                 }
+            }
+        });
+    }
+
+    fn form_screen(&mut self, ui: &mut egui::Ui) {
+        let editing = self.form.editing.is_some();
+        let first = self.focus_request == Some(FocusTarget::FormFirst);
+        if first {
+            self.focus_request = None;
+        }
+        ui.label(RichText::new(if editing { "Editar juego" } else { "Añadir juego" }).size(26.0).strong());
+
+        if !editing {
+            ui.label(RichText::new("Tipo de juego:").strong());
+            ui.horizontal_wrapped(|ui| {
+                for (n, (mode, text)) in [
+                    (FormMode::Program, "Programa"),
+                    (FormMode::Rom, "Juego de emulador"),
+                    (FormMode::Folder, "Carpeta de juegos"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let resp = stable(ui, ("tipo", text), |ui| ui.radio_value(&mut self.form.mode, mode, text));
+                    focus_ring(ui, &resp);
+                    if first && n == 0 {
+                        resp.request_focus();
+                    }
+                    if resp.clicked() {
+                        self.form.error = None;
+                        self.announce(format!("Tipo: {text}."), false);
+                    }
+                }
+            });
+        }
+        let help = match self.form.mode {
+            FormMode::Program => "Un .exe, un acceso directo o un archivo .bat de cualquier lugar.",
+            FormMode::Rom => "Un juego (ROM o imagen de disco) que se abre con su emulador.",
+            FormMode::Folder => "Añade de una vez todos los juegos de una carpeta con el mismo emulador.",
+        };
+        ui.label(RichText::new(help).color(SOFT));
+        ui.add_space(6.0);
+
+        let exe_label = if self.form.mode == FormMode::Program { "Programa" } else { "Emulador" };
+        let pick_exe = || {
+            rfd::FileDialog::new()
+                .set_title(exe_label)
+                .add_filter("Programas", &["exe", "lnk", "bat", "cmd", "url"])
+                .add_filter("Todos los archivos", &["*"])
+                .pick_file()
+        };
+        if labeled_field(ui, "exe", exe_label, &mut self.form.exe, "Ruta del archivo", Some(&pick_exe), first && editing) {
+            self.form.apply_preset();
+            if self.form.mode != FormMode::Program {
+                let emu = preset_for(&self.form.exe).map(|p| p.emulator);
+                self.announce(
+                    match emu {
+                        Some(e) => format!("Plantilla de {e} aplicada a los argumentos."),
+                        None => "Emulador elegido.".to_string(),
+                    },
+                    false,
+                );
+            }
+        }
+        match self.form.mode {
+            FormMode::Rom => {
+                let pick = || rfd::FileDialog::new().set_title("Juego (ROM o imagen de disco)").pick_file();
+                labeled_field(ui, "rom", "Juego", &mut self.form.rom, "Ruta de la ROM o imagen", Some(&pick), false);
+            }
+            FormMode::Folder => {
+                let pick = || rfd::FileDialog::new().set_title("Carpeta con los juegos").pick_folder();
+                labeled_field(ui, "carpeta", "Carpeta", &mut self.form.folder, "Ruta de la carpeta", Some(&pick), false);
+                labeled_field(ui, "extensiones", "Extensiones", &mut self.form.extensions, "iso, cue, z64", None, false);
+            }
+            FormMode::Program => {}
+        }
+        if self.form.mode != FormMode::Folder {
+            labeled_field(ui, "nombre", "Nombre", &mut self.form.name, "Opcional: se usa el nombre del archivo", None, false);
+        }
+        let args_hint = if self.form.mode == FormMode::Program { "Opcional" } else { "{rom} es la ruta del juego" };
+        labeled_field(ui, "argumentos", "Argumentos", &mut self.form.args, args_hint, None, false);
+
+        if let Some(error) = self.form.error.clone() {
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("Error: {error}")).color(Color32::from_rgb(255, 140, 130)));
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if big_button(ui, if editing { "Guardar cambios" } else { "Añadir a la biblioteca" }).clicked() {
+                match self.form.build(&self.config.custom_games) {
+                    Ok(games) => self.save_custom(games),
+                    Err(error) => {
+                        self.form.error = Some(error.clone());
+                        self.announce(format!("Error: {error}"), true);
+                    }
+                }
+            }
+            if big_button(ui, "Cancelar (Escape)").clicked() {
+                self.screen = if let Some(id) = self.form.editing.clone() { Screen::Details(id) } else { Screen::List };
+                self.focus_request = Some(if editing { FocusTarget::Play } else { FocusTarget::Search });
+            }
+        });
+    }
+
+    fn save_custom(&mut self, games: Vec<CustomGame>) {
+        let first = games.first().map(|g| g.id.clone());
+        let count = games.len();
+        let name = games.first().map(|g| g.name.clone()).unwrap_or_default();
+        for game in games {
+            match self.config.custom_games.iter().position(|g| g.id == game.id) {
+                Some(pos) => self.config.custom_games[pos] = game,
+                None => self.config.custom_games.push(game),
+            }
+        }
+        self.config.save();
+        self.rescan();
+        self.screen = Screen::List;
+        self.focus_request = first.map(FocusTarget::Game);
+        self.announce(
+            if count == 1 { format!("{name} añadido a tu biblioteca.") } else { format!("{count} juegos añadidos a tu biblioteca.") },
+            true,
+        );
+    }
+
+    fn confirm_remove_screen(&mut self, ui: &mut egui::Ui, id: &str) {
+        let Some(name) = self.games.iter().find(|g| g.id == id).map(|g| g.name.clone()) else {
+            self.screen = Screen::List;
+            return;
+        };
+        ui.label(RichText::new(format!("¿Quitar {name} de la biblioteca?")).size(26.0).strong());
+        ui.label("Solo se quita de PeanutCatLauncher. No se borra nada de tu PC.");
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let back = big_button(ui, "No, volver");
+            if self.focus_request == Some(FocusTarget::Back) {
+                back.request_focus();
+                self.focus_request = None;
+            }
+            if back.clicked() {
+                self.screen = Screen::Details(id.to_string());
+                self.focus_request = Some(FocusTarget::Play);
+            }
+            if big_button(ui, "Sí, quitar").clicked() {
+                self.config.custom_games.retain(|g| g.id != id);
+                self.config.favorites.remove(id);
+                self.config.hidden.remove(id);
+                self.config.custom_covers.remove(id);
+                self.config.custom_banners.remove(id);
+                self.config.last_launched.remove(id);
+                self.config.save();
+                self.rescan();
+                self.screen = Screen::List;
+                self.focus_request = Some(FocusTarget::Search);
+                self.announce(format!("{name} quitado de la biblioteca."), true);
             }
         });
     }
@@ -721,6 +928,8 @@ impl eframe::App for AccessibleApp {
                     Screen::List => self.list_screen(ui),
                     Screen::Details(id) => self.details_screen(ui, &id),
                     Screen::Achievements(id) => self.achievements_screen(ui, &id),
+                    Screen::Form => self.form_screen(ui),
+                    Screen::ConfirmRemove(id) => self.confirm_remove_screen(ui, &id),
                 }
             });
     }
@@ -788,7 +997,47 @@ fn client_name(source: Source) -> &'static str {
     match source {
         Source::Steam => "Steam",
         Source::Epic => "Epic Games",
+        Source::Custom => "Mis juegos",
     }
+}
+
+/// Campo de texto con su etiqueta y, opcionalmente, un botón para elegir un archivo.
+/// Devuelve `true` si el valor se eligió con el botón.
+fn labeled_field(
+    ui: &mut egui::Ui,
+    salt: &str,
+    label: &str,
+    value: &mut String,
+    hint: &str,
+    pick: Option<&dyn Fn() -> Option<std::path::PathBuf>>,
+    focus: bool,
+) -> bool {
+    let mut picked = false;
+    let caption = ui.label(RichText::new(format!("{label}:")).strong());
+    ui.horizontal(|ui| {
+        let resp = stable(ui, ("campo", salt), |ui| {
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .hint_text(hint)
+                    .desired_width(520.0)
+                    .margin(Margin::symmetric(10, 8)),
+            )
+        })
+        .labelled_by(caption.id);
+        focus_ring(ui, &resp);
+        if focus {
+            resp.request_focus();
+        }
+        if let Some(pick) = pick {
+            if big_button(ui, &format!("Elegir {}…", label.to_lowercase())).clicked() {
+                if let Some(path) = pick() {
+                    *value = path.to_string_lossy().to_string();
+                    picked = true;
+                }
+            }
+        }
+    });
+    picked
 }
 
 fn relative_time(t: u64) -> String {

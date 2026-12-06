@@ -197,6 +197,7 @@ pub fn scan() -> Result<Vec<Game>, String> {
                     .and_then(updates::from_steam_flags),
                 // Steam no ofrece una URI para actualizar un solo juego: se abren las descargas.
                 update_uri: "steam://nav/downloads".to_string(),
+                custom: None,
                 store_id: app_id.to_string(),
                 description: None,
                 developer: None,
